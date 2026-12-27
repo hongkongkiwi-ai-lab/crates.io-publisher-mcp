@@ -1,3 +1,5 @@
+#![cfg(feature = "native")]
+
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};

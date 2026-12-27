@@ -1,3 +1,5 @@
+#![cfg(feature = "native")]
+
 use crates_io_publisher_mcp::api::{
     NewGithubConfig, SessionClient, WriteClient, describe_api_error,
 };
