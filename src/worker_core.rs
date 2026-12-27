@@ -208,7 +208,8 @@ impl<B: HttpBackend> CratesHttpService<B> {
     }
 
     pub async fn call_tool(&self, name: &str, args: Value) -> Result<String> {
-        let required = required_mode(name).ok_or_else(|| anyhow::anyhow!("Unknown tool: {name}"))?;
+        let required =
+            required_mode(name).ok_or_else(|| anyhow::anyhow!("Unknown tool: {name}"))?;
         if self.config.mode < required {
             bail!(
                 "Tool `{name}` requires `{}` mode, but this Worker runs in `{}` mode.",
@@ -270,7 +271,11 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .request(HttpMethod::Get, url, &headers, None)
             .await?;
         if !(200..300).contains(&resp.status) {
-            bail!("crates.io returned HTTP {}: {}", resp.status, snippet(&resp.body));
+            bail!(
+                "crates.io returned HTTP {}: {}",
+                resp.status,
+                snippet(&resp.body)
+            );
         }
         serde_json::from_str(&resp.body).with_context(|| format!("decoding response from {url}"))
     }
@@ -300,7 +305,11 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .request(method, url, &headers, serialized.as_deref())
             .await?;
         if !(200..300).contains(&resp.status) {
-            bail!("crates.io returned HTTP {}: {}", resp.status, snippet(&resp.body));
+            bail!(
+                "crates.io returned HTTP {}: {}",
+                resp.status,
+                snippet(&resp.body)
+            );
         }
         serde_json::from_str(&resp.body).with_context(|| format!("decoding response from {url}"))
     }
@@ -330,7 +339,11 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .request(method, url, &headers, serialized.as_deref())
             .await?;
         if !(200..300).contains(&resp.status) {
-            bail!("crates.io returned HTTP {}: {}", resp.status, snippet(&resp.body));
+            bail!(
+                "crates.io returned HTTP {}: {}",
+                resp.status,
+                snippet(&resp.body)
+            );
         }
         Ok(())
     }
@@ -365,7 +378,11 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .request(method, url, &headers, serialized.as_deref())
             .await?;
         if !(200..300).contains(&resp.status) {
-            bail!("crates.io returned HTTP {}: {}", resp.status, snippet(&resp.body));
+            bail!(
+                "crates.io returned HTTP {}: {}",
+                resp.status,
+                snippet(&resp.body)
+            );
         }
         serde_json::from_str(&resp.body).with_context(|| format!("decoding response from {url}"))
     }
@@ -400,7 +417,11 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .request(method, url, &headers, serialized.as_deref())
             .await?;
         if !(200..300).contains(&resp.status) {
-            bail!("crates.io returned HTTP {}: {}", resp.status, snippet(&resp.body));
+            bail!(
+                "crates.io returned HTTP {}: {}",
+                resp.status,
+                snippet(&resp.body)
+            );
         }
         Ok(())
     }
@@ -475,7 +496,10 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .map(|v| {
                 let yanked = if v.yanked { " [YANKED]" } else { "" };
                 let date = v.created_at.get(..10).unwrap_or(&v.created_at);
-                format!("- **v{}**{} - {} downloads (published: {})", v.num, yanked, v.downloads, date)
+                format!(
+                    "- **v{}**{} - {} downloads (published: {})",
+                    v.num, yanked, v.downloads, date
+                )
             })
             .collect();
         let mut out = format!(
@@ -486,7 +510,10 @@ impl<B: HttpBackend> CratesHttpService<B> {
             shown.join("\n")
         );
         if total > shown.len() {
-            out.push_str(&format!("\n\n*({} more versions not shown)*", total - shown.len()));
+            out.push_str(&format!(
+                "\n\n*({} more versions not shown)*",
+                total - shown.len()
+            ));
         }
         Ok(out)
     }
@@ -500,7 +527,10 @@ impl<B: HttpBackend> CratesHttpService<B> {
         );
         let resp: DependenciesResponse = self.get_json(&url).await?;
         if resp.dependencies.is_empty() {
-            return Ok(format!("{} v{} has no dependencies.", input.name, input.version));
+            return Ok(format!(
+                "{} v{} has no dependencies.",
+                input.name, input.version
+            ));
         }
         let mut normal = Vec::new();
         let mut dev = Vec::new();
@@ -516,13 +546,25 @@ impl<B: HttpBackend> CratesHttpService<B> {
         }
         let mut out = format!("# Dependencies for {} v{}\n\n", input.name, input.version);
         if !normal.is_empty() {
-            out.push_str(&format!("### Dependencies ({})\n{}\n\n", normal.len(), normal.join("\n")));
+            out.push_str(&format!(
+                "### Dependencies ({})\n{}\n\n",
+                normal.len(),
+                normal.join("\n")
+            ));
         }
         if !dev.is_empty() {
-            out.push_str(&format!("### Dev Dependencies ({})\n{}\n\n", dev.len(), dev.join("\n")));
+            out.push_str(&format!(
+                "### Dev Dependencies ({})\n{}\n\n",
+                dev.len(),
+                dev.join("\n")
+            ));
         }
         if !build.is_empty() {
-            out.push_str(&format!("### Build Dependencies ({})\n{}\n", build.len(), build.join("\n")));
+            out.push_str(&format!(
+                "### Build Dependencies ({})\n{}\n",
+                build.len(),
+                build.join("\n")
+            ));
         }
         Ok(out)
     }
@@ -538,10 +580,10 @@ impl<B: HttpBackend> CratesHttpService<B> {
             "# Documentation for {}\n\n**docs.rs:** {docs_rs}\n**Latest version docs:** {latest}",
             c.name
         );
-        if let Some(custom) = &c.documentation {
-            if custom != &docs_rs {
-                out.push_str(&format!("\n**Custom documentation:** {custom}"));
-            }
+        if let Some(custom) = &c.documentation
+            && custom != &docs_rs
+        {
+            out.push_str(&format!("\n**Custom documentation:** {custom}"));
         }
         if let Some(homepage) = &c.homepage {
             out.push_str(&format!("\n**Homepage:** {homepage}"));
@@ -577,12 +619,19 @@ impl<B: HttpBackend> CratesHttpService<B> {
             }
             return Ok(format!("`{}` is already published.", input.name));
         }
-        bail!("crates.io returned HTTP {}: {}", resp.status, snippet(&resp.body));
+        bail!(
+            "crates.io returned HTTP {}: {}",
+            resp.status,
+            snippet(&resp.body)
+        );
     }
 
     async fn list_crate_owners(&self, input: CrateNameInput) -> Result<String> {
         validate_crate_name(&input.name)?;
-        let url = format!("{}/api/v1/crates/{}/owners", self.config.base_url, input.name);
+        let url = format!(
+            "{}/api/v1/crates/{}/owners",
+            self.config.base_url, input.name
+        );
         let resp: OwnersResponse = self.get_json(&url).await?;
         if resp.users.is_empty() {
             return Ok("No owners listed.".to_string());
@@ -603,9 +652,16 @@ impl<B: HttpBackend> CratesHttpService<B> {
         if input.owners.is_empty() {
             bail!("owners must not be empty");
         }
-        let url = format!("{}/api/v1/crates/{}/owners", self.config.base_url, input.name);
+        let url = format!(
+            "{}/api/v1/crates/{}/owners",
+            self.config.base_url, input.name
+        );
         let resp: ModifyOwnersResponse = self
-            .send_token(HttpMethod::Put, &url, Some(json!({ "owners": input.owners })))
+            .send_token(
+                HttpMethod::Put,
+                &url,
+                Some(json!({ "owners": input.owners })),
+            )
             .await?;
         Ok(resp.msg)
     }
@@ -615,9 +671,16 @@ impl<B: HttpBackend> CratesHttpService<B> {
         if input.owners.is_empty() {
             bail!("owners must not be empty");
         }
-        let url = format!("{}/api/v1/crates/{}/owners", self.config.base_url, input.name);
+        let url = format!(
+            "{}/api/v1/crates/{}/owners",
+            self.config.base_url, input.name
+        );
         let resp: ModifyOwnersResponse = self
-            .send_token(HttpMethod::Delete, &url, Some(json!({ "owners": input.owners })))
+            .send_token(
+                HttpMethod::Delete,
+                &url,
+                Some(json!({ "owners": input.owners })),
+            )
             .await?;
         Ok(resp.msg)
     }
@@ -648,9 +711,8 @@ impl<B: HttpBackend> CratesHttpService<B> {
             self.config.base_url
         ))?;
         url.query_pairs_mut().append_pair("crate", &input.name);
-        let resp: GithubConfigsResponse = self
-            .send_token(HttpMethod::Get, url.as_str(), None)
-            .await?;
+        let resp: GithubConfigsResponse =
+            self.send_token(HttpMethod::Get, url.as_str(), None).await?;
         Ok(serde_json::to_string_pretty(&resp.github_configs)?)
     }
 
@@ -684,8 +746,12 @@ impl<B: HttpBackend> CratesHttpService<B> {
             "{}/api/v1/trusted_publishing/github_configs/{}",
             self.config.base_url, input.id
         );
-        self.send_token_empty(HttpMethod::Delete, &url, None).await?;
-        Ok(format!("Deleted GitHub trusted publishing config {}.", input.id))
+        self.send_token_empty(HttpMethod::Delete, &url, None)
+            .await?;
+        Ok(format!(
+            "Deleted GitHub trusted publishing config {}.",
+            input.id
+        ))
     }
 
     async fn set_trustpub_only(&self, input: SetTrustpubOnlyInput) -> Result<String> {
@@ -776,10 +842,7 @@ fn required_mode(name: &str) -> Option<Mode> {
         | "create_trustpub_github_config"
         | "delete_trustpub_github_config"
         | "set_trustpub_only" => Some(Mode::Write),
-        "crates_whoami"
-        | "list_api_tokens"
-        | "create_api_token"
-        | "revoke_api_token"
+        "crates_whoami" | "list_api_tokens" | "create_api_token" | "revoke_api_token"
         | "delete_crate" => Some(Mode::Admin),
         _ => None,
     }

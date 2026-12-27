@@ -107,8 +107,8 @@ fn parse_mode(env: &Env) -> Mode {
 fn service_from_env(env: &Env) -> CratesHttpService<WorkerHttpClient> {
     let mode = parse_mode(env);
     let base_url = env_var(env, "CRATES_MCP_BASE_URL");
-    let api_token = env_var(env, "CRATES_IO_TOKEN")
-        .or_else(|| env_var(env, "CARGO_REGISTRY_TOKEN"));
+    let api_token =
+        env_var(env, "CRATES_IO_TOKEN").or_else(|| env_var(env, "CARGO_REGISTRY_TOKEN"));
     let session_cookie = env_var(env, "CRATES_IO_COOKIE");
     let config = WorkerConfig::new(mode, base_url, api_token, session_cookie);
     CratesHttpService::new(WorkerHttpClient, config)
