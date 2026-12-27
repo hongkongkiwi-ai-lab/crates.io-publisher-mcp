@@ -1,0 +1,287 @@
+//! Pure-WASM Cloudflare Worker exposing crates.io HTTP API MCP tools over
+//! stateless Streamable HTTP MCP (`/mcp`, `/`, `/health`).
+
+use anyhow::{Result, anyhow};
+use async_trait::async_trait;
+use crates_io_publisher_mcp::http_backend::{HttpBackend, HttpMethod, HttpResponse};
+use crates_io_publisher_mcp::mode::Mode;
+use crates_io_publisher_mcp::worker_core::{CratesHttpService, WorkerConfig};
+use serde_json::{Value, json};
+use worker::{Context, Env, Fetch, Headers, Method, Request, RequestInit, Response, event};
+
+const SERVER_NAME: &str = "cratesdotio-mcp";
+const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
+
+#[derive(Clone, Default)]
+struct WorkerHttpClient;
+
+#[async_trait]
+impl HttpBackend for WorkerHttpClient {
+    async fn request(
+        &self,
+        method: HttpMethod,
+        url: &str,
+        headers: &[(&str, &str)],
+        body: Option<&str>,
+    ) -> Result<HttpResponse> {
+        let url = url.to_string();
+        let headers: Vec<(String, String)> = headers
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        let body = body.map(str::to_string);
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = request_inner(method, &url, &headers, body.as_deref()).await;
+            let _ = sender.send(result);
+        });
+        receiver
+            .await
+            .map_err(|_| anyhow!("worker fetch task dropped before completing"))?
+    }
+}
+
+async fn request_inner(
+    method: HttpMethod,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<&str>,
+) -> Result<HttpResponse> {
+    let request_headers = Headers::new();
+    for (k, v) in headers {
+        request_headers
+            .set(k, v)
+            .map_err(|e| anyhow!("setting header {k}: {e}"))?;
+    }
+
+    let worker_method = match method {
+        HttpMethod::Get => Method::Get,
+        HttpMethod::Post => Method::Post,
+        HttpMethod::Put => Method::Put,
+        HttpMethod::Patch => Method::Patch,
+        HttpMethod::Delete => Method::Delete,
+    };
+
+    let mut init = RequestInit::new();
+    init.with_method(worker_method)
+        .with_headers(request_headers);
+    if let Some(body) = body {
+        init.with_body(Some(wasm_bindgen::JsValue::from_str(body)));
+    }
+
+    let request = Request::new_with_init(url, &init)
+        .map_err(|e| anyhow!("building request to {url}: {e}"))?;
+    let mut response = Fetch::Request(request)
+        .send()
+        .await
+        .map_err(|e| anyhow!("fetching {url}: {e}"))?;
+
+    let status = response.status_code();
+    let text = response
+        .text()
+        .await
+        .map_err(|e| anyhow!("reading body from {url}: {e}"))?;
+
+    Ok(HttpResponse { status, body: text })
+}
+
+fn env_var(env: &Env, key: &str) -> Option<String> {
+    env.var(key)
+        .ok()
+        .map(|v| v.to_string())
+        .or_else(|| env.secret(key).ok().map(|v| v.to_string()))
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn parse_mode(env: &Env) -> Mode {
+    match env_var(env, "CRATES_MCP_MODE").as_deref() {
+        Some("write") => Mode::Write,
+        Some("publish") => Mode::Publish,
+        Some("admin") => Mode::Admin,
+        _ => Mode::ReadOnly,
+    }
+}
+
+fn service_from_env(env: &Env) -> CratesHttpService<WorkerHttpClient> {
+    let mode = parse_mode(env);
+    let base_url = env_var(env, "CRATES_MCP_BASE_URL");
+    let api_token = env_var(env, "CRATES_IO_TOKEN")
+        .or_else(|| env_var(env, "CARGO_REGISTRY_TOKEN"));
+    let session_cookie = env_var(env, "CRATES_IO_COOKIE");
+    let config = WorkerConfig::new(mode, base_url, api_token, session_cookie);
+    CratesHttpService::new(WorkerHttpClient, config)
+}
+
+fn cors(mut response: Response) -> worker::Result<Response> {
+    let headers = response.headers_mut();
+    headers.set("Access-Control-Allow-Origin", "*")?;
+    headers.set(
+        "Access-Control-Allow-Headers",
+        "Content-Type, Authorization, X-API-Key, Mcp-Session-Id",
+    )?;
+    headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")?;
+    headers.set("Access-Control-Expose-Headers", "Mcp-Session-Id")?;
+    Ok(response)
+}
+
+fn json_response(value: &Value) -> worker::Result<Response> {
+    cors(Response::from_json(value)?)
+}
+
+fn rpc_error(id: Value, code: i64, message: &str) -> worker::Result<Response> {
+    json_response(&json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message }
+    }))
+}
+
+fn tool_result(text: String) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": text }],
+        "isError": false
+    })
+}
+
+fn tool_error(message: String) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": message }],
+        "isError": true
+    })
+}
+
+fn authorized(req: &Request, env: &Env) -> bool {
+    let expected = ["MCP_API_KEY", "CRATES_MCP_API_KEY", "MCP_AUTH_TOKEN"]
+        .iter()
+        .find_map(|name| env_var(env, name));
+    let Some(expected) = expected else {
+        return true;
+    };
+    let bearer = req
+        .headers()
+        .get("Authorization")
+        .ok()
+        .flatten()
+        .and_then(|v| v.strip_prefix("Bearer ").map(str::to_string));
+    let api_key = req.headers().get("X-API-Key").ok().flatten();
+    bearer.is_some_and(|v| constant_time_eq(v.as_bytes(), expected.as_bytes()))
+        || api_key.is_some_and(|v| constant_time_eq(v.as_bytes(), expected.as_bytes()))
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+async fn handle_rpc(mut req: Request, env: &Env) -> worker::Result<Response> {
+    let body: Value = match req.json().await {
+        Ok(payload) => payload,
+        Err(error) => return rpc_error(Value::Null, -32700, &format!("Parse error: {error}")),
+    };
+    let service = service_from_env(env);
+    if let Some(batch) = body.as_array() {
+        let mut responses = Vec::with_capacity(batch.len());
+        for item in batch {
+            if let Some(resp) = handle_one(&service, item.clone()).await {
+                responses.push(resp);
+            }
+        }
+        return json_response(&Value::Array(responses));
+    }
+    match handle_one(&service, body).await {
+        Some(resp) => json_response(&resp),
+        None => cors(Response::empty()?.with_status(202)),
+    }
+}
+
+async fn handle_one(
+    service: &CratesHttpService<WorkerHttpClient>,
+    payload: Value,
+) -> Option<Value> {
+    let id = payload.get("id").cloned().unwrap_or(Value::Null);
+    let method = payload.get("method").and_then(Value::as_str).unwrap_or("");
+    let params = payload.get("params").cloned().unwrap_or_else(|| json!({}));
+
+    if method.starts_with("notifications/") {
+        return None;
+    }
+
+    match method {
+        "initialize" => {
+            let protocol = params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .unwrap_or(DEFAULT_PROTOCOL_VERSION);
+            Some(json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "protocolVersion": protocol,
+                    "capabilities": { "tools": { "listChanged": false } },
+                    "serverInfo": { "name": SERVER_NAME, "version": SERVER_VERSION },
+                    "instructions": "MCP server for crates.io HTTP API tools (Cloudflare Worker). Local cargo/filesystem tools (scaffold_crate, publish_crate, generate_publish_workflow) are only available in the native binary."
+                }
+            }))
+        }
+        "ping" => Some(json!({ "jsonrpc": "2.0", "id": id, "result": {} })),
+        "tools/list" => Some(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": { "tools": service.tools() }
+        })),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let arguments = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let result = match service.call_tool(name, arguments).await {
+                Ok(text) => tool_result(text),
+                Err(err) => tool_error(format!("{err:#}")),
+            };
+            Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+        }
+        _ => Some(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32601, "message": format!("Method not found: {method}") }
+        })),
+    }
+}
+
+#[event(fetch)]
+async fn main(req: Request, env: Env, _ctx: Context) -> worker::Result<Response> {
+    let path = req.path();
+    if req.method() == Method::Options {
+        return cors(Response::empty()?.with_status(204));
+    }
+    if path == "/health" {
+        let mode = parse_mode(&env);
+        return json_response(&json!({
+            "status": "ok",
+            "service": SERVER_NAME,
+            "version": SERVER_VERSION,
+            "mode": mode.as_str(),
+            "transport": "streamable-http",
+            "runtime": "cloudflare-workers"
+        }));
+    }
+    if path != "/" && path != "/mcp" && !path.starts_with("/mcp/") {
+        return cors(Response::error("Not found", 404)?);
+    }
+    if req.method() != Method::Post {
+        return cors(Response::error("Use POST for Streamable HTTP MCP", 405)?);
+    }
+    if !authorized(&req, &env) {
+        return cors(Response::error("Unauthorized", 401)?);
+    }
+    handle_rpc(req, &env).await
+}

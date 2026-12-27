@@ -1,10 +1,12 @@
+#[cfg(feature = "native")]
 use clap::ValueEnum;
 
 /// How much the server is allowed to change.
 ///
 /// There is deliberately no default. A server that can publish must be started
 /// with an explicit choice.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "native", derive(ValueEnum))]
 pub enum Mode {
     /// Read-only tools. No token is read and no write tool is exposed.
     ReadOnly,

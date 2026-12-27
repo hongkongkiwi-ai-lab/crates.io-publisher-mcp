@@ -171,7 +171,7 @@ impl CratesIoServer {
         })
     }
 
-    fn tools(&self) -> Vec<Tool> {
+    pub fn tools(&self) -> Vec<Tool> {
         let mut tools = vec![
             self.search_crates.inner.clone(),
             self.get_crate_info.inner.clone(),
@@ -375,6 +375,14 @@ impl CratesIoServer {
                 .await?
                 .ok_or_else(|| anyhow!("Unknown tool: {name}")),
         }
+    }
+
+    pub async fn call_tool_direct(
+        &self,
+        name: &str,
+        args: Map<String, Value>,
+    ) -> Result<CallToolResult> {
+        self.call_tool_inner(name, args).await
     }
 
     fn deserialize_input<T: DeserializeOwned>(args: Map<String, Value>) -> Result<T> {

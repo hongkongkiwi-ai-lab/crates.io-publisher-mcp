@@ -23,7 +23,7 @@ struct Cli {
 
     /// Access mode: read-only, write, publish, or admin. Required when no
     /// subcommand is given.
-    #[arg(long, value_enum, env = "CRATES_MCP_MODE")]
+    #[arg(long, value_enum, env = "CRATES_MCP_MODE", global = true)]
     mode: Option<Mode>,
 
     /// Start the HTTP/SSE server on PORT. If no port is given, it defaults to 3000.
@@ -72,6 +72,20 @@ enum Command {
         #[arg(long)]
         session: bool,
     },
+    /// Run any MCP tool directly from the command line (or list available tools)
+    Cli {
+        /// List available tools for the selected mode and exit
+        #[arg(long)]
+        list: bool,
+        /// Emit tool list or output as JSON
+        #[arg(long)]
+        json: bool,
+        /// Tool name to invoke (e.g. search_crates, get_crate_info, check_crate_name)
+        tool: Option<String>,
+        /// Tool arguments as a JSON object (default: `{}`)
+        #[arg(long, default_value = "{}")]
+        args: String,
+    },
 }
 
 #[tokio::main]
@@ -86,7 +100,7 @@ async fn main() -> Result<()> {
         .init();
 
     if let Some(command) = cli.command {
-        return run_command(command).await;
+        return run_command(command, cli.mode).await;
     }
 
     let mode = cli
@@ -150,7 +164,7 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-async fn run_command(command: Command) -> Result<()> {
+async fn run_command(command: Command, mode: Option<Mode>) -> Result<()> {
     match command {
         Command::Login => store_token(),
         Command::Session => store_session().await,
@@ -163,7 +177,62 @@ async fn run_command(command: Command) -> Result<()> {
         } => mint_token(name, scopes, crate_scopes, reveal, no_store).await,
         Command::Status => print_status(),
         Command::Logout { token, session } => logout(token, session),
+        Command::Cli {
+            list,
+            json,
+            tool,
+            args,
+        } => run_cli_tool(mode.unwrap_or(Mode::ReadOnly), list, json, tool, args).await,
     }
+}
+
+async fn run_cli_tool(
+    mode: Mode,
+    list: bool,
+    json_out: bool,
+    tool: Option<String>,
+    args: String,
+) -> Result<()> {
+    let config = ServerConfig::new(mode)?;
+    let server = CratesIoServer::new(config)?;
+
+    if list || tool.is_none() {
+        let tools = server.tools();
+        if json_out {
+            println!("{}", serde_json::to_string_pretty(&tools)?);
+        } else {
+            for t in &tools {
+                let desc = t.description.as_deref().unwrap_or("");
+                println!("{}\t{}", t.name, desc);
+            }
+        }
+        return Ok(());
+    }
+
+    let tool_name = tool.expect("checked is_some above");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&args).context("--args must be valid JSON")?;
+    let map = parsed
+        .as_object()
+        .cloned()
+        .ok_or_else(|| anyhow!("--args must be a JSON object"))?;
+
+    let result = server.call_tool_direct(&tool_name, map).await?;
+    if json_out {
+        println!("{}", serde_json::to_string_pretty(&result)?);
+    } else {
+        for item in &result.content {
+            if let Some(text) = item.as_text() {
+                println!("{}", text.text);
+            } else {
+                println!("{}", serde_json::to_string_pretty(item)?);
+            }
+        }
+    }
+    if result.is_error == Some(true) {
+        std::process::exit(1);
+    }
+    Ok(())
 }
 
 fn store_token() -> Result<()> {
