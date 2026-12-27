@@ -37,6 +37,8 @@ npx wrangler deploy
 
 ## Audit events
 
-The Worker emits one `registry_audit` event to Workers Logs after each write or admin tool call, including rejected calls and registry errors. The event contains the mode, action, target identifier and result. Workers Logs supplies the timestamp. The Worker omits request and response bodies and redacts configured credentials from tool results, errors and audit targets.
+The Worker emits one `registry_audit` event to Workers Logs for each authenticated write or admin tool call that reaches dispatch. This includes tool-level failures such as missing registry credentials, invalid arguments and registry errors. Requests rejected before dispatch, including origin checks and MCP key failures, produce no `registry_audit` event.
+
+The event contains the mode, action, target identifier and result. Workers Logs supplies the timestamp. The Worker omits request and response bodies and redacts configured credentials from tool results, errors and audit targets.
 
 Log availability depends on your Cloudflare observability, sampling and retention settings. The Worker has no local audit file. Configure a log export if you need longer retention.
