@@ -34,3 +34,9 @@ npx wrangler deploy
 | `CRATES_MCP_BASE_URL` | No | Override crates.io HTTPS API base URL |
 | `MCP_ALLOWED_ORIGINS` | No | Comma-separated browser origins such as `https://app.example.com,https://tools.example.com`. Use exact origins without trailing slashes. Same-origin requests and clients without an Origin header work by default. |
 | `MCP_API_KEY` | Yes | Require `Authorization: Bearer <key>` or `X-API-Key: <key>` (`CRATES_MCP_API_KEY` and `MCP_AUTH_TOKEN` also accepted) |
+
+## Audit events
+
+The Worker emits one `registry_audit` event to Workers Logs after each write or admin tool call, including rejected calls and registry errors. The event contains the mode, action, target identifier and result. Workers Logs supplies the timestamp. The Worker omits request and response bodies and redacts configured credentials from tool results, errors and audit targets.
+
+Log availability depends on your Cloudflare observability, sampling and retention settings. The Worker has no local audit file. Configure a log export if you need longer retention.

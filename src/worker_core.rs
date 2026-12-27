@@ -58,6 +58,61 @@ impl WorkerConfig {
             session_cookie: session_cookie.filter(|s| !s.trim().is_empty()),
         })
     }
+    fn permits(&self, required: Mode) -> bool {
+        self.mode >= required
+            && match required {
+                Mode::ReadOnly => true,
+                Mode::Write => self.api_token.is_some(),
+                Mode::Admin => self.session_cookie.is_some(),
+                Mode::Publish => false, // Publishing requires a native Cargo subprocess.
+            }
+    }
+
+    fn redact(&self, mut text: String) -> String {
+        let cookie = self.session_cookie.as_deref();
+        let value = cookie.and_then(|s| s.strip_prefix("cargo_session="));
+        for secret in [cookie, value, self.api_token.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter(|v| !v.is_empty())
+        {
+            let encoded = Value::String(secret.to_owned()).to_string();
+            text = text
+                .replace(&encoded[1..encoded.len() - 1], "<redacted>")
+                .replace(secret, "<redacted>");
+        }
+        text
+    }
+
+    /// Only select identifiers. Never serialize the request, credentials or response.
+    pub fn audit_target(&self, action: &str, args: &Value) -> Option<String> {
+        if required_mode(action)? == Mode::ReadOnly {
+            return None;
+        }
+        let target = match action {
+            "revoke_api_token" | "delete_trustpub_github_config" => args
+                .get("config_id")
+                .or_else(|| args.get("id"))
+                .and_then(Value::as_i64)
+                .map(|id| id.to_string()),
+            "crates_whoami" | "list_api_tokens" => Some("account".to_owned()),
+            "yank_crate_version" | "unyank_crate_version" => args["name"]
+                .as_str()
+                .zip(args["version"].as_str())
+                .map(|(n, v)| format!("{n}@{v}")),
+            _ => args
+                .get("name")
+                .or_else(|| args.get("crate"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        };
+        Some(
+            self.redact(target.unwrap_or_else(|| "unknown".into()))
+                .chars()
+                .take(256)
+                .collect(),
+        )
+    }
 }
 
 pub struct CratesHttpService<B: HttpBackend> {
@@ -120,7 +175,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
             ),
         ];
 
-        if self.config.mode.allows_write() && self.config.api_token.is_some() {
+        if self.config.permits(Mode::Write) {
             list.extend([
                 tool_def::<CrateNameInput>(
                     "list_crate_owners",
@@ -179,7 +234,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
             ]);
         }
 
-        if self.config.mode.allows_admin() && self.config.session_cookie.is_some() {
+        if self.config.permits(Mode::Admin) {
             list.extend([
                 tool_def::<EmptyInput>(
                     "crates_whoami",
@@ -218,6 +273,13 @@ impl<B: HttpBackend> CratesHttpService<B> {
     }
 
     pub async fn call_tool(&self, name: &str, args: Value) -> Result<String> {
+        self.dispatch(name, args)
+            .await
+            .map(|text| self.config.redact(text))
+            .map_err(|err| anyhow::Error::msg(self.config.redact(format!("{err:#}"))))
+    }
+
+    async fn dispatch(&self, name: &str, args: Value) -> Result<String> {
         let required =
             required_mode(name).ok_or_else(|| anyhow::anyhow!("Unknown tool: {name}"))?;
         if self.config.mode < required {
@@ -226,6 +288,15 @@ impl<B: HttpBackend> CratesHttpService<B> {
                 required.as_str(),
                 self.config.mode.as_str()
             );
+        }
+
+        if !self.config.permits(required) {
+            let credential = if required == Mode::Write {
+                "CRATES_IO_TOKEN"
+            } else {
+                "CRATES_IO_COOKIE"
+            };
+            bail!("Tool `{name}` requires {credential}");
         }
 
         match name {
@@ -1036,4 +1107,96 @@ fn validates_worker_base_url() {
         assert!(WorkerConfig::new(Mode::ReadOnly, Some(url.into()), None, None).is_err());
     }
     assert!(WorkerConfig::new(Mode::ReadOnly, None, None, None).is_ok());
+}
+
+#[cfg(all(test, feature = "native"))]
+mod worker_tests {
+    use super::*;
+    use crate::http_backend::HttpResponse;
+
+    struct Registry;
+    #[async_trait::async_trait]
+    impl HttpBackend for Registry {
+        async fn request(
+            &self,
+            _: HttpMethod,
+            url: &str,
+            _: &[(&str, &str)],
+            _: Option<&str>,
+        ) -> Result<HttpResponse> {
+            let body = if url.ends_with("/owners") {
+                json!({"users":[{"login":"alice","kind":"user"}]})
+            } else if url.ends_with("/me") {
+                json!({"nested":["Bearer private-token", "cargo_session=private-cookie", "private-cookie", "unrelated"]})
+            } else {
+                bail!("reflected private-token and private-cookie")
+            };
+            Ok(HttpResponse {
+                status: 200,
+                body: body.to_string(),
+            })
+        }
+    }
+
+    fn service(token: Option<&str>) -> CratesHttpService<Registry> {
+        let config = WorkerConfig::new(
+            Mode::Admin,
+            None,
+            token.map(str::to_owned),
+            Some("cargo_session=private-cookie".into()),
+        )
+        .unwrap();
+        CratesHttpService::new(Registry, config)
+    }
+
+    #[tokio::test]
+    async fn owner_discovery_and_dispatch_agree() {
+        for token in [None, Some("private-token")] {
+            let svc = service(token);
+            let action = "list_crate_owners";
+            assert_eq!(
+                svc.tools().iter().any(|t| t["name"] == action),
+                token.is_some()
+            );
+            let result = svc.call_tool(action, json!({"name":"serde"})).await;
+            if token.is_some() {
+                assert!(result.unwrap().contains("alice"));
+            } else {
+                assert!(result.unwrap_err().to_string().contains("CRATES_IO_TOKEN"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn credentials_do_not_reach_results_or_audit_targets() {
+        let svc = service(Some("private-token"));
+        let ok = svc.call_tool("crates_whoami", json!({})).await.unwrap();
+        assert!(ok.contains("unrelated"));
+        let err = svc
+            .call_tool("list_api_tokens", json!({}))
+            .await
+            .unwrap_err()
+            .to_string();
+        let config = svc.config();
+        let target = config
+            .audit_target(
+                "create_api_token",
+                &json!({"name":"private-token","other":"private-cookie"}),
+            )
+            .unwrap();
+        for text in [ok, err, target] {
+            assert!(!text.contains("private-"));
+            assert!(text.contains("<redacted>"));
+        }
+        assert_eq!(
+            config
+                .audit_target(
+                    "revoke_api_token",
+                    &json!({"config_id":12,"confirm":"secret"})
+                )
+                .as_deref(),
+            Some("12")
+        );
+        assert_eq!(config.audit_target("search_crates", &json!({})), None);
+    }
 }

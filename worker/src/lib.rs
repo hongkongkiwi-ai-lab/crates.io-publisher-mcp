@@ -256,7 +256,21 @@ async fn handle_one(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let result = match service.call_tool(name, arguments).await {
+            let target = service.config().audit_target(name, &arguments);
+            let outcome = service.call_tool(name, arguments).await;
+            if let Some(target) = target {
+                worker::console_log!(
+                    "{}",
+                    json!({
+                        "event": "registry_audit",
+                        "mode": service.config().mode.as_str(),
+                        "action": name,
+                        "target": target,
+                        "result": if outcome.is_ok() { "success" } else { "failure" }
+                    })
+                );
+            }
+            let result = match outcome {
                 Ok(text) => tool_result(text),
                 Err(err) => tool_error(format!("{err:#}")),
             };
