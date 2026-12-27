@@ -8,11 +8,13 @@ This directory builds a pure `wasm32-unknown-unknown` Cloudflare Worker exposing
 - **Write (`CRATES_MCP_MODE=write, publish, or admin` + `CRATES_IO_TOKEN` secret):** `list_crate_owners`, `add_crate_owner`, `remove_crate_owner`, `yank_crate_version`, `unyank_crate_version`, `list_trustpub_github_configs`, `create_trustpub_github_config`, `delete_trustpub_github_config`, `set_trustpub_only`
 - **Admin (`CRATES_MCP_MODE=admin` + `CRATES_IO_COOKIE` secret):** `crates_whoami`, `list_api_tokens`, `create_api_token`, `revoke_api_token`, `delete_crate`
 
+For all tools in admin mode, configure both secrets. The API token enables write tools and the session cookie enables account tools.
+
 Local filesystem and `cargo` subprocess tools (`scaffold_crate`, `publish_crate`, `generate_publish_workflow`) cannot run in a stateless Worker and remain available in the native `cratesdotio-mcp` binary.
 
 ## Build and Deploy
 
-Install Rust 1.89 or newer, the `wasm32-unknown-unknown` target and `cargo install worker-build --version 0.9.0 --locked`. MCP requests are denied until a key is configured.
+Install Rust 1.91 or newer, the `wasm32-unknown-unknown` target and `cargo install worker-build --version 0.9.0 --locked`. MCP requests are denied until a key is configured.
 
 ```bash
 cd worker

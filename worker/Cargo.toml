@@ -2,7 +2,7 @@
 name = "cratesdotio-mcp-worker"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.91"
 description = "Cloudflare Workers MCP endpoint for crates.io HTTP API tools"
 license = "MIT"
 
