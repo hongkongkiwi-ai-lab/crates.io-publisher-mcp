@@ -5,7 +5,7 @@ This directory builds a pure `wasm32-unknown-unknown` Cloudflare Worker exposing
 ## Included Tools
 
 - **Read-only (default mode):** `search_crates`, `get_crate_info`, `get_crate_versions`, `get_crate_dependencies`, `get_crate_documentation`, `check_crate_name`, `crates_auth_status`
-- **Write (`CRATES_MCP_MODE=write` + `CRATES_IO_TOKEN` secret):** `list_crate_owners`, `add_crate_owner`, `remove_crate_owner`, `yank_crate_version`, `unyank_crate_version`, `list_trustpub_github_configs`, `create_trustpub_github_config`, `delete_trustpub_github_config`, `set_trustpub_only`
+- **Write (`CRATES_MCP_MODE=write, publish, or admin` + `CRATES_IO_TOKEN` secret):** `list_crate_owners`, `add_crate_owner`, `remove_crate_owner`, `yank_crate_version`, `unyank_crate_version`, `list_trustpub_github_configs`, `create_trustpub_github_config`, `delete_trustpub_github_config`, `set_trustpub_only`
 - **Admin (`CRATES_MCP_MODE=admin` + `CRATES_IO_COOKIE` secret):** `crates_whoami`, `list_api_tokens`, `create_api_token`, `revoke_api_token`, `delete_crate`
 
 Local filesystem and `cargo` subprocess tools (`scaffold_crate`, `publish_crate`, `generate_publish_workflow`) cannot run in a stateless Worker and remain available in the native `cratesdotio-mcp` binary.
@@ -29,5 +29,6 @@ npx wrangler deploy
 | `CRATES_MCP_MODE` | No | `read-only` (default), `write`, `publish`, or `admin` |
 | `CRATES_IO_TOKEN` | Write mode | crates.io API token (`CARGO_REGISTRY_TOKEN` also accepted) |
 | `CRATES_IO_COOKIE` | Admin mode | crates.io `cargo_session` cookie |
-| `CRATES_MCP_BASE_URL` | No | Override crates.io API base URL |
+| `CRATES_MCP_BASE_URL` | No | Override crates.io HTTPS API base URL |
+| `MCP_ALLOWED_ORIGINS` | No | Comma-separated browser origins such as `https://app.example.com,https://tools.example.com`. Use exact origins without trailing slashes. Same-origin requests and clients without an Origin header work by default. |
 | `MCP_API_KEY` | Yes | Require `Authorization: Bearer <key>` or `X-API-Key: <key>` (`CRATES_MCP_API_KEY` and `MCP_AUTH_TOKEN` also accepted) |

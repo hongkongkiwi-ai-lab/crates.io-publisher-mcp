@@ -64,7 +64,7 @@ async fn request_inner(
     };
 
     let mut init = RequestInit::new();
-    if !url.starts_with("https://") {
+    if !is_https(url) {
         return Err(anyhow!("HTTPS required"));
     }
     init.with_redirect(worker::RequestRedirect::Error)
@@ -108,19 +108,19 @@ fn parse_mode(env: &Env) -> Mode {
     }
 }
 
-fn service_from_env(env: &Env) -> CratesHttpService<WorkerHttpClient> {
+fn service_from_env(env: &Env) -> Result<CratesHttpService<WorkerHttpClient>> {
     let mode = parse_mode(env);
     let base_url = env_var(env, "CRATES_MCP_BASE_URL");
     let api_token =
         env_var(env, "CRATES_IO_TOKEN").or_else(|| env_var(env, "CARGO_REGISTRY_TOKEN"));
     let session_cookie = env_var(env, "CRATES_IO_COOKIE");
-    let config = WorkerConfig::new(mode, base_url, api_token, session_cookie);
-    CratesHttpService::new(WorkerHttpClient, config)
+    let config = WorkerConfig::new(mode, base_url, api_token, session_cookie)?;
+    Ok(CratesHttpService::new(WorkerHttpClient, config))
 }
 
 fn cors(mut response: Response) -> worker::Result<Response> {
     let headers = response.headers_mut();
-    headers.set("Access-Control-Allow-Origin", "*")?;
+    headers.set("Vary", "Origin")?;
     headers.set(
         "Access-Control-Allow-Headers",
         "Content-Type, Authorization, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version",
@@ -202,7 +202,9 @@ async fn handle_rpc(mut req: Request, env: &Env) -> worker::Result<Response> {
                 .map(|r| r.with_status(400));
         }
     };
-    let service = service_from_env(env);
+    let Ok(service) = service_from_env(env) else {
+        return cors(Response::error("Invalid CRATES_MCP_BASE_URL", 500)?);
+    };
     if body.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
         || body.get("method").and_then(Value::as_str).is_none()
         || body
@@ -270,12 +272,50 @@ async fn handle_one(
 
 #[event(fetch)]
 async fn main(req: Request, env: Env, _ctx: Context) -> worker::Result<Response> {
-    let path = req.path();
-    if let Some(origin) = req.headers().get("Origin")? {
-        if origin != req.url()?.origin().ascii_serialization() {
+    let origin = req.headers().get("Origin")?;
+    if let Some(value) = origin.as_deref() {
+        let allowed = env_var(&env, "MCP_ALLOWED_ORIGINS").unwrap_or_default();
+        if !origin_allowed(value, &req.url()?.origin().ascii_serialization(), &allowed) {
             return Response::error("Origin not allowed", 403);
         }
     }
+    let mut response = dispatch(req, env).await?;
+    if let Some(value) = origin {
+        response
+            .headers_mut()
+            .set("Access-Control-Allow-Origin", &value)?;
+    }
+    Ok(response)
+}
+
+fn origin_allowed(origin: &str, own: &str, allowed: &str) -> bool {
+    let Ok(parsed) = worker::Url::parse(origin) else {
+        return false;
+    };
+    matches!(parsed.scheme(), "https" | "http")
+        && parsed.origin().ascii_serialization() == origin
+        && (origin == own || allowed.split(',').any(|v| v.trim() == origin))
+}
+
+#[test]
+fn exact_browser_origins_only() {
+    let own = "https://worker.example";
+    let allowed = "https://app.example, https://other.example";
+    assert!(origin_allowed(own, own, ""));
+    assert!(origin_allowed("https://other.example", own, allowed));
+    for denied in [
+        "https://app.example.evil",
+        "https://app.example:8443",
+        "http://app.example",
+        "null",
+        "*",
+    ] {
+        assert!(!origin_allowed(denied, own, allowed));
+    }
+}
+
+async fn dispatch(req: Request, env: Env) -> worker::Result<Response> {
+    let path = req.path();
     if let Some(version) = req.headers().get("MCP-Protocol-Version")? {
         if version != DEFAULT_PROTOCOL_VERSION {
             return Response::error("Unsupported MCP version", 400);
@@ -305,4 +345,16 @@ async fn main(req: Request, env: Env, _ctx: Context) -> worker::Result<Response>
         return cors(Response::error("Unauthorized", 401)?);
     }
     handle_rpc(req, &env).await
+}
+
+fn is_https(url: &str) -> bool {
+    worker::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && u.has_host())
+}
+
+#[test]
+fn requires_https_regardless_of_case() {
+    assert!(is_https("HTTPS://example.com/v1"));
+    assert!(is_https("hTtPs://example.com/v1"));
+    assert!(!is_https("http://example.com"));
+    assert!(!is_https("https://"));
 }

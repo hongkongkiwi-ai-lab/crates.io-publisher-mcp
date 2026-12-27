@@ -35,18 +35,28 @@ impl WorkerConfig {
         base_url: Option<String>,
         api_token: Option<String>,
         session_cookie: Option<String>,
-    ) -> Self {
+    ) -> Result<Self> {
         let base_url = base_url
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| DEFAULT_BASE_URL.to_string())
             .trim_end_matches('/')
             .to_string();
-        Self {
+        let parsed = Url::parse(&base_url)?;
+        if parsed.scheme() != "https"
+            || !parsed.has_host()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+        {
+            bail!("Expected an HTTPS API base URL without userinfo, query or fragment");
+        }
+        Ok(Self {
             mode,
             base_url,
             api_token: api_token.filter(|s| !s.trim().is_empty()),
             session_cookie: session_cookie.filter(|s| !s.trim().is_empty()),
-        }
+        })
     }
 }
 
@@ -1014,4 +1024,16 @@ struct ModifyOwnersResponse {
 #[derive(Debug, Deserialize, Serialize)]
 struct GithubConfigsResponse {
     github_configs: Vec<Value>,
+}
+
+#[test]
+fn validates_worker_base_url() {
+    for url in [
+        "http://example.org",
+        "https://user@example.org",
+        "https://example.org?query",
+    ] {
+        assert!(WorkerConfig::new(Mode::ReadOnly, Some(url.into()), None, None).is_err());
+    }
+    assert!(WorkerConfig::new(Mode::ReadOnly, None, None, None).is_ok());
 }
