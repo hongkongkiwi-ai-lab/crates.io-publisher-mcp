@@ -32,7 +32,7 @@ npx wrangler deploy
 | `CRATES_IO_TOKEN` | Write mode | crates.io API token (`CARGO_REGISTRY_TOKEN` also accepted) |
 | `CRATES_IO_COOKIE` | Admin mode | crates.io `cargo_session` cookie |
 | `CRATES_MCP_BASE_URL` | No | Override crates.io HTTPS API base URL |
-| `MCP_ALLOWED_ORIGINS` | No | Comma-separated browser origins such as `https://app.example.com,https://tools.example.com`. Use exact origins without trailing slashes. Same-origin requests and clients without an Origin header work by default. |
+| `MCP_ALLOWED_ORIGINS` | No | Comma-separated browser origins such as `https://app.example.com,https://tools.example.com`. Use exact HTTPS origins without trailing slashes. HTTP origins are rejected even if listed, including localhost. Same-origin HTTPS clients and clients without an Origin header still require the MCP key. |
 | `MCP_API_KEY` | Yes | Require `Authorization: Bearer <key>` or `X-API-Key: <key>` (`CRATES_MCP_API_KEY` and `MCP_AUTH_TOKEN` also accepted) |
 
 ## Audit events

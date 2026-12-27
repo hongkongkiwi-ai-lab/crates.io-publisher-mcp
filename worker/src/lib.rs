@@ -306,9 +306,21 @@ fn origin_allowed(origin: &str, own: &str, allowed: &str) -> bool {
     let Ok(parsed) = worker::Url::parse(origin) else {
         return false;
     };
-    matches!(parsed.scheme(), "https" | "http")
+    parsed.scheme() == "https"
         && parsed.origin().ascii_serialization() == origin
         && (origin == own || allowed.split(',').any(|v| v.trim() == origin))
+}
+
+#[test]
+fn configured_http_origins_are_rejected() {
+    let own = "https://worker.example";
+    for origin in [
+        "http://app.example",
+        "http://localhost:3000",
+        "http://127.0.0.1:8080",
+    ] {
+        assert!(!origin_allowed(origin, own, origin));
+    }
 }
 
 #[test]
@@ -330,10 +342,12 @@ fn exact_browser_origins_only() {
 
 async fn dispatch(req: Request, env: Env) -> worker::Result<Response> {
     let path = req.path();
-    if let Some(version) = req.headers().get("MCP-Protocol-Version")? {
-        if version != DEFAULT_PROTOCOL_VERSION {
-            return Response::error("Unsupported MCP version", 400);
-        }
+    if req
+        .headers()
+        .get("MCP-Protocol-Version")?
+        .is_some_and(|v| v != DEFAULT_PROTOCOL_VERSION)
+    {
+        return Response::error("Unsupported MCP version", 400);
     }
     if req.method() == Method::Options {
         return cors(Response::empty()?.with_status(204));
