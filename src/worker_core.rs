@@ -185,7 +185,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
                 ),
                 tool_def::<CreateTokenInput>(
                     "create_api_token",
-                    "Create a scoped crates.io API token using the configured session cookie.",
+                    "Create a scoped token with the configured session cookie. Requires reveal=true. The plaintext token enters the transcript.",
                     false,
                     false,
                 ),
@@ -248,7 +248,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
         let mut lines = vec![format!("mode: {}", self.config.mode.as_str())];
         lines.push("runtime: cloudflare-worker (stateless HTTP API only)".to_string());
         lines.push(if self.config.api_token.is_some() {
-            "token: present (from Worker secret CRATES_IO_TOKEN)".to_string()
+            "token: present (from Worker configuration)".to_string()
         } else {
             "token: missing".to_string()
         });
@@ -271,11 +271,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .request(HttpMethod::Get, url, &headers, None)
             .await?;
         if !(200..300).contains(&resp.status) {
-            bail!(
-                "crates.io returned HTTP {}: {}",
-                resp.status,
-                snippet(&resp.body)
-            );
+            bail!("crates.io returned HTTP {}", resp.status);
         }
         serde_json::from_str(&resp.body).with_context(|| format!("decoding response from {url}"))
     }
@@ -292,10 +288,11 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("CRATES_IO_TOKEN secret is not configured"))?;
         let serialized = body.map(|v| v.to_string());
+        let bearer = format!("Bearer {token}");
         let mut headers = vec![
             ("User-Agent", USER_AGENT),
             ("Accept", "application/json"),
-            ("Authorization", token),
+            ("Authorization", bearer.as_str()),
         ];
         if serialized.is_some() {
             headers.push(("Content-Type", "application/json"));
@@ -305,11 +302,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .request(method, url, &headers, serialized.as_deref())
             .await?;
         if !(200..300).contains(&resp.status) {
-            bail!(
-                "crates.io returned HTTP {}: {}",
-                resp.status,
-                snippet(&resp.body)
-            );
+            bail!("crates.io returned HTTP {}", resp.status);
         }
         serde_json::from_str(&resp.body).with_context(|| format!("decoding response from {url}"))
     }
@@ -326,10 +319,11 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("CRATES_IO_TOKEN secret is not configured"))?;
         let serialized = body.map(|v| v.to_string());
+        let bearer = format!("Bearer {token}");
         let mut headers = vec![
             ("User-Agent", USER_AGENT),
             ("Accept", "application/json"),
-            ("Authorization", token),
+            ("Authorization", bearer.as_str()),
         ];
         if serialized.is_some() {
             headers.push(("Content-Type", "application/json"));
@@ -339,11 +333,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .request(method, url, &headers, serialized.as_deref())
             .await?;
         if !(200..300).contains(&resp.status) {
-            bail!(
-                "crates.io returned HTTP {}: {}",
-                resp.status,
-                snippet(&resp.body)
-            );
+            bail!("crates.io returned HTTP {}", resp.status);
         }
         Ok(())
     }
@@ -359,7 +349,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .session_cookie
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("CRATES_IO_COOKIE secret is not configured"))?;
-        let cookie_header = if cookie.contains('=') {
+        let cookie_header = if cookie.starts_with("cargo_session=") {
             cookie.to_string()
         } else {
             format!("cargo_session={cookie}")
@@ -378,11 +368,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .request(method, url, &headers, serialized.as_deref())
             .await?;
         if !(200..300).contains(&resp.status) {
-            bail!(
-                "crates.io returned HTTP {}: {}",
-                resp.status,
-                snippet(&resp.body)
-            );
+            bail!("crates.io returned HTTP {}", resp.status);
         }
         serde_json::from_str(&resp.body).with_context(|| format!("decoding response from {url}"))
     }
@@ -398,7 +384,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .session_cookie
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("CRATES_IO_COOKIE secret is not configured"))?;
-        let cookie_header = if cookie.contains('=') {
+        let cookie_header = if cookie.starts_with("cargo_session=") {
             cookie.to_string()
         } else {
             format!("cargo_session={cookie}")
@@ -417,11 +403,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .request(method, url, &headers, serialized.as_deref())
             .await?;
         if !(200..300).contains(&resp.status) {
-            bail!(
-                "crates.io returned HTTP {}: {}",
-                resp.status,
-                snippet(&resp.body)
-            );
+            bail!("crates.io returned HTTP {}", resp.status);
         }
         Ok(())
     }
@@ -619,11 +601,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
             }
             return Ok(format!("`{}` is already published.", input.name));
         }
-        bail!(
-            "crates.io returned HTTP {}: {}",
-            resp.status,
-            snippet(&resp.body)
-        );
+        bail!("crates.io returned HTTP {}", resp.status);
     }
 
     async fn list_crate_owners(&self, input: CrateNameInput) -> Result<String> {
@@ -649,8 +627,8 @@ impl<B: HttpBackend> CratesHttpService<B> {
 
     async fn add_crate_owner(&self, input: OwnerInput) -> Result<String> {
         validate_crate_name(&input.name)?;
-        if input.owners.is_empty() {
-            bail!("owners must not be empty");
+        if input.owner.trim().is_empty() {
+            bail!("owner must not be empty");
         }
         let url = format!(
             "{}/api/v1/crates/{}/owners",
@@ -660,7 +638,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .send_token(
                 HttpMethod::Put,
                 &url,
-                Some(json!({ "owners": input.owners })),
+                Some(json!({ "owners": [input.owner] })),
             )
             .await?;
         Ok(resp.msg)
@@ -668,8 +646,8 @@ impl<B: HttpBackend> CratesHttpService<B> {
 
     async fn remove_crate_owner(&self, input: OwnerInput) -> Result<String> {
         validate_crate_name(&input.name)?;
-        if input.owners.is_empty() {
-            bail!("owners must not be empty");
+        if input.owner.trim().is_empty() {
+            bail!("owner must not be empty");
         }
         let url = format!(
             "{}/api/v1/crates/{}/owners",
@@ -679,7 +657,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
             .send_token(
                 HttpMethod::Delete,
                 &url,
-                Some(json!({ "owners": input.owners })),
+                Some(json!({ "owners": [input.owner] })),
             )
             .await?;
         Ok(resp.msg)
@@ -730,7 +708,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
         );
         let body = json!({
             "github_config": {
-                "crate": input.crate_name,
+                "krate": input.crate_name,
                 "repository_owner": input.repository_owner,
                 "repository_name": input.repository_name,
                 "workflow_filename": input.workflow_filename,
@@ -758,7 +736,7 @@ impl<B: HttpBackend> CratesHttpService<B> {
         validate_crate_name(&input.name)?;
         let url = format!("{}/api/v1/crates/{}", self.config.base_url, input.name);
         let body = json!({
-            "crate": {
+            "krate": {
                 "trustpub_only": input.trustpub_only
             }
         });
@@ -783,6 +761,11 @@ impl<B: HttpBackend> CratesHttpService<B> {
     }
 
     async fn create_api_token(&self, input: CreateTokenInput) -> Result<String> {
+        if !input.reveal {
+            bail!(
+                "Worker cannot store new tokens. Use the native CLI or explicitly set reveal=true to return the secret."
+            );
+        }
         if input.name.trim().is_empty() {
             bail!("token name cannot be empty");
         }
@@ -818,7 +801,11 @@ impl<B: HttpBackend> CratesHttpService<B> {
             bail!("Refusing to delete crate without confirm == `{expected}`");
         }
         let url = format!("{}/api/v1/crates/{}", self.config.base_url, input.name);
-        self.send_cookie_empty(HttpMethod::Delete, &url, None)
+        let mut url = Url::parse(&url)?;
+        if let Some(message) = input.message {
+            url.query_pairs_mut().append_pair("message", &message);
+        }
+        self.send_cookie_empty(HttpMethod::Delete, url.as_str(), None)
             .await?;
         Ok(format!("Deleted crate {}.", input.name))
     }
@@ -850,15 +837,6 @@ fn required_mode(name: &str) -> Option<Mode> {
 
 fn parse_args<T: DeserializeOwned>(args: Value) -> Result<T> {
     serde_json::from_value(args).context("invalid tool arguments")
-}
-
-fn snippet(body: &str) -> String {
-    body.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(300)
-        .collect()
 }
 
 fn tool_def<T: JsonSchema>(
@@ -910,7 +888,7 @@ pub struct CrateDependenciesInput {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct OwnerInput {
     pub name: String,
-    pub owners: Vec<String>,
+    pub owner: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -923,7 +901,7 @@ pub struct YankInput {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateTrustpubInput {
-    #[serde(rename = "crate")]
+    #[serde(rename = "name", alias = "crate")]
     pub crate_name: String,
     pub repository_owner: String,
     pub repository_name: String,
@@ -934,6 +912,7 @@ pub struct CreateTrustpubInput {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct DeleteTrustpubInput {
+    #[serde(rename = "config_id", alias = "id")]
     pub id: i32,
 }
 
@@ -945,6 +924,8 @@ pub struct SetTrustpubOnlyInput {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateTokenInput {
+    /// Explicit consent to expose the token in the MCP transcript.
+    pub reveal: bool,
     pub name: String,
     pub endpoint_scopes: Vec<String>,
     #[serde(default)]
@@ -953,6 +934,7 @@ pub struct CreateTokenInput {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RevokeTokenInput {
+    #[serde(rename = "config_id", alias = "id")]
     pub id: i64,
     #[serde(default)]
     pub confirm: Option<String>,
@@ -960,6 +942,7 @@ pub struct RevokeTokenInput {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct DeleteCrateInput {
+    pub message: Option<String>,
     pub name: String,
     #[serde(default)]
     pub confirm: Option<String>,
@@ -972,7 +955,7 @@ struct SearchResponse {
 
 #[derive(Debug, Deserialize)]
 struct CrateResponse {
-    #[serde(rename = "crate")]
+    #[serde(rename = "name", alias = "crate")]
     krate: CrateSummary,
     #[serde(default)]
     versions: Vec<VersionSummary>,

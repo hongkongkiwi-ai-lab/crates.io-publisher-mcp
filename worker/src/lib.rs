@@ -64,7 +64,11 @@ async fn request_inner(
     };
 
     let mut init = RequestInit::new();
-    init.with_method(worker_method)
+    if !url.starts_with("https://") {
+        return Err(anyhow!("HTTPS required"));
+    }
+    init.with_redirect(worker::RequestRedirect::Error)
+        .with_method(worker_method)
         .with_headers(request_headers);
     if let Some(body) = body {
         init.with_body(Some(wasm_bindgen::JsValue::from_str(body)));
@@ -119,10 +123,13 @@ fn cors(mut response: Response) -> worker::Result<Response> {
     headers.set("Access-Control-Allow-Origin", "*")?;
     headers.set(
         "Access-Control-Allow-Headers",
-        "Content-Type, Authorization, X-API-Key, Mcp-Session-Id",
+        "Content-Type, Authorization, X-API-Key, Mcp-Session-Id, MCP-Protocol-Version",
     )?;
     headers.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")?;
-    headers.set("Access-Control-Expose-Headers", "Mcp-Session-Id")?;
+    headers.set(
+        "Access-Control-Expose-Headers",
+        "Mcp-Session-Id, MCP-Protocol-Version",
+    )?;
     Ok(response)
 }
 
@@ -157,14 +164,20 @@ fn authorized(req: &Request, env: &Env) -> bool {
         .iter()
         .find_map(|name| env_var(env, name));
     let Some(expected) = expected else {
-        return true;
+        return false;
     };
     let bearer = req
         .headers()
         .get("Authorization")
         .ok()
         .flatten()
-        .and_then(|v| v.strip_prefix("Bearer ").map(str::to_string));
+        .and_then(|v| {
+            v.split_once(' ').and_then(|(scheme, key)| {
+                scheme
+                    .eq_ignore_ascii_case("Bearer")
+                    .then(|| key.trim().to_owned())
+            })
+        });
     let api_key = req.headers().get("X-API-Key").ok().flatten();
     bearer.is_some_and(|v| constant_time_eq(v.as_bytes(), expected.as_bytes()))
         || api_key.is_some_and(|v| constant_time_eq(v.as_bytes(), expected.as_bytes()))
@@ -184,17 +197,22 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
 async fn handle_rpc(mut req: Request, env: &Env) -> worker::Result<Response> {
     let body: Value = match req.json().await {
         Ok(payload) => payload,
-        Err(error) => return rpc_error(Value::Null, -32700, &format!("Parse error: {error}")),
+        Err(error) => {
+            return rpc_error(Value::Null, -32700, &format!("Parse error: {error}"))
+                .map(|r| r.with_status(400));
+        }
     };
     let service = service_from_env(env);
-    if let Some(batch) = body.as_array() {
-        let mut responses = Vec::with_capacity(batch.len());
-        for item in batch {
-            if let Some(resp) = handle_one(&service, item.clone()).await {
-                responses.push(resp);
-            }
-        }
-        return json_response(&Value::Array(responses));
+    if body.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+        || body.get("method").and_then(Value::as_str).is_none()
+        || body
+            .get("id")
+            .is_some_and(|id| !id.is_number() && !id.is_string())
+    {
+        return cors(Response::from_json(&json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}))?.with_status(400));
+    }
+    if body.get("id").is_none() {
+        return cors(Response::empty()?.with_status(202));
     }
     match handle_one(&service, body).await {
         Some(resp) => json_response(&resp),
@@ -210,16 +228,9 @@ async fn handle_one(
     let method = payload.get("method").and_then(Value::as_str).unwrap_or("");
     let params = payload.get("params").cloned().unwrap_or_else(|| json!({}));
 
-    if method.starts_with("notifications/") {
-        return None;
-    }
-
     match method {
         "initialize" => {
-            let protocol = params
-                .get("protocolVersion")
-                .and_then(Value::as_str)
-                .unwrap_or(DEFAULT_PROTOCOL_VERSION);
+            let protocol = DEFAULT_PROTOCOL_VERSION;
             Some(json!({
                 "jsonrpc": "2.0",
                 "id": id,
@@ -260,6 +271,16 @@ async fn handle_one(
 #[event(fetch)]
 async fn main(req: Request, env: Env, _ctx: Context) -> worker::Result<Response> {
     let path = req.path();
+    if let Some(origin) = req.headers().get("Origin")? {
+        if origin != req.url()?.origin().ascii_serialization() {
+            return Response::error("Origin not allowed", 403);
+        }
+    }
+    if let Some(version) = req.headers().get("MCP-Protocol-Version")? {
+        if version != DEFAULT_PROTOCOL_VERSION {
+            return Response::error("Unsupported MCP version", 400);
+        }
+    }
     if req.method() == Method::Options {
         return cors(Response::empty()?.with_status(204));
     }

@@ -51,8 +51,10 @@ impl std::fmt::Display for Mode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "native")]
     use clap::ValueEnum;
 
+    #[cfg(feature = "native")]
     #[test]
     fn parses_all_mode_names() {
         assert_eq!(Mode::from_str("read-only", true).unwrap(), Mode::ReadOnly);
@@ -61,6 +63,7 @@ mod tests {
         assert_eq!(Mode::from_str("admin", true).unwrap(), Mode::Admin);
     }
 
+    #[cfg(feature = "native")]
     #[test]
     fn rejects_unknown_mode_names() {
         assert!(Mode::from_str("superuser", true).is_err());

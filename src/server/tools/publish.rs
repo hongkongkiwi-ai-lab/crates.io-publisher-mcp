@@ -317,6 +317,34 @@ pub struct PublishCrateInput {
     pub no_verify: bool,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GenerateWorkflowInput {
+    /// Absolute path to the crate directory (the directory containing Cargo.toml)
+    pub directory: String,
+    /// Name of the crate. Used for validation
+    pub name: String,
+    /// Workflow file name, for example `publish.yml`. Must match the trusted publishing config
+    #[serde(default = "default_workflow_filename")]
+    pub filename: String,
+    /// Git tag pattern that triggers a publish
+    #[serde(default = "default_tag_pattern")]
+    pub tag_pattern: String,
+    /// Optional GitHub Actions environment name. It must match the environment in the trusted publishing config
+    pub environment: Option<String>,
+    /// Run `cargo test` before publishing
+    #[serde(default = "default_true")]
+    pub run_tests: bool,
+    /// Pass `--locked` to cargo. Commit Cargo.lock first
+    #[serde(default)]
+    pub locked: bool,
+    /// Pin actions to commit SHAs instead of moving tags or branches
+    #[serde(default = "default_true")]
+    pub pin_actions: bool,
+    /// Replace an existing workflow file
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -365,32 +393,4 @@ mod tests {
             .unwrap();
         assert!(status.success());
     }
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct GenerateWorkflowInput {
-    /// Absolute path to the crate directory (the directory containing Cargo.toml)
-    pub directory: String,
-    /// Name of the crate. Used for validation
-    pub name: String,
-    /// Workflow file name, for example `publish.yml`. Must match the trusted publishing config
-    #[serde(default = "default_workflow_filename")]
-    pub filename: String,
-    /// Git tag pattern that triggers a publish
-    #[serde(default = "default_tag_pattern")]
-    pub tag_pattern: String,
-    /// Optional GitHub Actions environment name. It must match the environment in the trusted publishing config
-    pub environment: Option<String>,
-    /// Run `cargo test` before publishing
-    #[serde(default = "default_true")]
-    pub run_tests: bool,
-    /// Pass `--locked` to cargo. Commit Cargo.lock first
-    #[serde(default)]
-    pub locked: bool,
-    /// Pin actions to commit SHAs instead of moving tags or branches
-    #[serde(default = "default_true")]
-    pub pin_actions: bool,
-    /// Replace an existing workflow file
-    #[serde(default)]
-    pub overwrite: bool,
 }

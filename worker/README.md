@@ -12,10 +12,12 @@ Local filesystem and `cargo` subprocess tools (`scaffold_crate`, `publish_crate`
 
 ## Build and Deploy
 
+Install Rust 1.89 or newer, the `wasm32-unknown-unknown` target and `cargo install worker-build --version 0.9.0 --locked`. MCP requests are denied until a key is configured.
+
 ```bash
 cd worker
 ./build.sh
-npx wrangler secret put MCP_API_KEY        # optional Bearer / X-API-Key protection
+npx wrangler secret put MCP_API_KEY
 npx wrangler secret put CRATES_IO_TOKEN    # optional, required for write mode
 npx wrangler deploy
 ```
@@ -28,4 +30,4 @@ npx wrangler deploy
 | `CRATES_IO_TOKEN` | Write mode | crates.io API token (`CARGO_REGISTRY_TOKEN` also accepted) |
 | `CRATES_IO_COOKIE` | Admin mode | crates.io `cargo_session` cookie |
 | `CRATES_MCP_BASE_URL` | No | Override crates.io API base URL |
-| `MCP_API_KEY` | No | Require `Authorization: Bearer <key>` or `X-API-Key: <key>` (`CRATES_MCP_API_KEY` and `MCP_AUTH_TOKEN` also accepted) |
+| `MCP_API_KEY` | Yes | Require `Authorization: Bearer <key>` or `X-API-Key: <key>` (`CRATES_MCP_API_KEY` and `MCP_AUTH_TOKEN` also accepted) |

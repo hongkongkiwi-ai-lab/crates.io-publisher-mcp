@@ -32,7 +32,7 @@ cargo build --release
 | `CARGO_REGISTRY_TOKEN` | Fallback crates.io API token |
 | `CRATES_IO_COOKIE` | crates.io `cargo_session` cookie (admin mode only) |
 | `CRATES_IO_COOKIE_FILE` | File containing `cargo_session` value |
-| `CRATES_MCP_CONFIG_DIR` | Credential/audit directory (default `~/.config/crates-io-mcp`) |
+| `CRATES_MCP_CONFIG_DIR` | Credential/audit directory (default `~/.config/cratesdotio-mcp`) |
 | `CRATES_MCP_BASE_URL` | Base URL override (default `https://crates.io`) |
 
 Credential subcommands:
@@ -65,7 +65,7 @@ cratesdotio-mcp cli check_crate_name --args '{"name":"my-new-crate"}'
 
 # Write / publish / admin tools require explicit --mode
 cratesdotio-mcp --mode write cli list_crate_owners --args '{"name":"serde"}'
-cratesdotio-mcp --mode publish cli publish_crate --args '{"directory":".","dry_run":true}'
+cratesdotio-mcp --mode publish cli publish_crate --args '{"directory":"/absolute/path/to/crate","dry_run":true}'
 ```
 
 Pass `--json` to emit raw JSON tool output.
@@ -103,6 +103,7 @@ MCP client configuration:
 ```bash
 cd worker
 ./build.sh
+npx wrangler secret put MCP_API_KEY
 npx wrangler deploy
 ```
 
