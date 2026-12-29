@@ -86,6 +86,23 @@ enum Command {
         #[arg(long, default_value = "{}")]
         args: String,
     },
+    /// List available MCP tools for the selected mode (default: read-only)
+    Tools {
+        /// Output full JSON tool definitions including input schemas
+        #[arg(long)]
+        json: bool,
+    },
+    /// Call any MCP tool directly by name with a JSON arguments object
+    Call {
+        /// Tool name (run `cratesdotio-mcp tools` to list)
+        tool: String,
+        /// JSON object of tool arguments (default: `{}`)
+        #[arg(long, default_value = "{}")]
+        args: String,
+        /// Emit raw JSON tool output
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[tokio::main]
@@ -183,6 +200,26 @@ async fn run_command(command: Command, mode: Option<Mode>) -> Result<()> {
             tool,
             args,
         } => run_cli_tool(mode.unwrap_or(Mode::ReadOnly), list, json, tool, args).await,
+        Command::Tools { json } => {
+            run_cli_tool(
+                mode.unwrap_or(Mode::ReadOnly),
+                true,
+                json,
+                None,
+                "{}".to_string(),
+            )
+            .await
+        }
+        Command::Call { tool, args, json } => {
+            run_cli_tool(
+                mode.unwrap_or(Mode::ReadOnly),
+                false,
+                json,
+                Some(tool),
+                args,
+            )
+            .await
+        }
     }
 }
 
