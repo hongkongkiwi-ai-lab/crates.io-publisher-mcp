@@ -87,6 +87,17 @@ MCP client configuration:
 
 If you used `cratesdotio-mcp login`, the token is already in the config directory and the `env` block can be omitted.
 
+### Direct CLI tool usage
+
+Any MCP tool can also be listed or invoked directly from the command line without starting an MCP server (defaults to `read-only` mode; pass `--mode` for higher modes):
+
+```bash
+cratesdotio-mcp tools
+cratesdotio-mcp tools --json
+cratesdotio-mcp call search_crates --args '{"query":"serde","limit":5}'
+cratesdotio-mcp --mode write call list_crate_owners --args '{"name":"serde"}'
+```
+
 ## Modes
 
 The server refuses to start without `--mode` or `CRATES_MCP_MODE`. There is no default mode. Lower modes do not list higher-mode tools, and calling a hidden tool returns an error naming the required mode.
